@@ -37,8 +37,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-
-	"github.com/prometheus-community/fortigate_exporter/internal/config"
 )
 
 type HTTPClient interface {
@@ -49,7 +47,7 @@ type fortiTokenClient struct {
 	tgt url.URL
 	hc  HTTPClient
 	ctx context.Context
-	tok config.Token
+	tok string
 }
 
 func (c *fortiTokenClient) newGetRequest(url string) (*http.Request, error) {
@@ -91,6 +89,6 @@ func (c *fortiTokenClient) String() string {
 	return c.tgt.String()
 }
 
-func newFortiTokenClient(ctx context.Context, tgt url.URL, hc HTTPClient, token config.Token) (*fortiTokenClient, error) {
+func newFortiTokenClient(ctx context.Context, tgt url.URL, hc HTTPClient, token string) (*fortiTokenClient, error) {
 	return &fortiTokenClient{tgt, hc, ctx, token}, nil
 }

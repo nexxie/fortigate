@@ -61,6 +61,14 @@ type probeDetailedFunc struct {
 }
 
 func (p *ProbeCollector) Probe(ctx context.Context, target map[string]string, hc *http.Client, savedConfig config.FortiExporterConfig) (bool, error) {
+	// Expand environment variables in target URL and token
+	if target["target"] != "" {
+		target["target"] = config.ExpandEnvVars(target["target"])
+	}
+	if target["token"] != "" {
+		target["token"] = config.ExpandEnvVars(target["token"])
+	}
+
 	tgt, err := url.Parse(target["target"])
 	if err != nil {
 		return false, fmt.Errorf("url.Parse failed: %v", err)
@@ -76,13 +84,20 @@ func (p *ProbeCollector) Probe(ctx context.Context, target map[string]string, hc
 		Host:   tgt.Host,
 	}
 
-	if target["token"] != "" && savedConfig.AuthKeys[config.Target(target["target"])].Token == "" {
-		// Add the target and its apikey to the savedConfig and use, if exists, a target entry as a template for include/exclude
-		// This will only happened the "first" time
-		savedConfig.AuthKeys[config.Target(target["target"])] = config.TargetAuth{Token: config.Token(target["token"]),
-			Probes: savedConfig.AuthKeys[config.Target(target["profile"])].Probes}
+	// If token is provided in URL params, use it to create a temporary config
+	if target["token"] != "" {
+		auth := config.TargetAuth{
+			Token: target["token"],
+		}
+		if target["profile"] != "" {
+			if profileAuth, exists := savedConfig.Config[target["profile"]]; exists {
+				auth.Probes = profileAuth.Probes
+			}
+		}
+		savedConfig.Config[u.String()] = auth
 	}
 
+	// Create HTTP client
 	c, err := fortiHTTP.NewFortiClient(ctx, u, hc, savedConfig)
 	if err != nil {
 		return false, err
@@ -118,8 +133,10 @@ func (p *ProbeCollector) Probe(ctx context.Context, target map[string]string, hc
 		VersionMinor: minor,
 	}
 
-	includedProbes := savedConfig.AuthKeys[config.Target(u.String())].Probes.Include
-	excludedProbes := savedConfig.AuthKeys[config.Target(u.String())].Probes.Exclude
+	// Get probes configuration
+	targetAuth := savedConfig.Config[u.String()]
+	includedProbes := targetAuth.Probes.Include
+	excludedProbes := targetAuth.Probes.Exclude
 
 	// TODO: Make parallel
 	success := true

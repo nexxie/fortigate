@@ -30,24 +30,26 @@ type FortiHTTP interface {
 	Get(path string, query string, obj interface{}) error
 }
 
-func NewFortiClient(ctx context.Context, tgt url.URL, hc *http.Client, aConfig config.FortiExporterConfig) (FortiHTTP, error) {
-
-	auth, ok := aConfig.AuthKeys[config.Target(tgt.String())]
+func NewFortiClient(ctx context.Context, tgt url.URL, hc *http.Client, config config.FortiExporterConfig) (FortiHTTP, error) {
+	// Try to find configuration for this target
+	targetAuth, ok := config.Config[tgt.String()]
 	if !ok {
 		return nil, fmt.Errorf("no API authentication registered for %q", tgt.String())
 	}
 
-	if auth.Token != "" {
-		if tgt.Scheme != "https" {
-			return nil, fmt.Errorf("FortiOS only supports token for HTTPS connections")
-		}
-		c, err := newFortiTokenClient(ctx, tgt, hc, auth.Token)
-		if err != nil {
-			return nil, err
-		}
-		return c, nil
+	if targetAuth.Token == "" {
+		return nil, fmt.Errorf("no token provided for %q", tgt.String())
 	}
-	return nil, fmt.Errorf("invalid authentication data for %q", tgt.String())
+
+	if tgt.Scheme != "https" {
+		return nil, fmt.Errorf("FortiOS only supports token for HTTPS connections")
+	}
+
+	c, err := newFortiTokenClient(ctx, tgt, hc, targetAuth.Token)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 func Configure(config config.FortiExporterConfig) error {
@@ -57,7 +59,6 @@ func Configure(config config.FortiExporterConfig) error {
 		return err
 	}
 	for _, cert := range config.TlsExtraCAs {
-
 		if ok := roots.AppendCertsFromPEM(cert.Content); !ok {
 			return fmt.Errorf("failed to append certs from PEM %q, unknown error", cert.Path)
 		}

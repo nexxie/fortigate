@@ -34,7 +34,8 @@ type FortiExporterParameter struct {
 }
 
 type FortiExporterConfig struct {
-	AuthKeys      AuthKeys
+	Config        map[string]TargetAuth `yaml:"config"`
+	Targets       []TargetConfig        `yaml:"targets,omitempty"`
 	Listen        string
 	ScrapeTimeout int
 	TLSTimeout    int
@@ -44,25 +45,69 @@ type FortiExporterConfig struct {
 	MaxVPNUsers   int
 }
 
-type AuthKeys map[Target]TargetAuth
-
-type Target string
-type Token string
-type ProbeList []string
+type TargetConfig struct {
+	Name    string `yaml:"name"`
+	Host    string `yaml:"host"`
+	Profile string `yaml:"profile"`
+	Token   string `yaml:"token,omitempty"`
+}
 
 type Probes struct {
-	Include ProbeList
-	Exclude ProbeList
+	Include []string `yaml:"include,omitempty"`
+	Exclude []string `yaml:"exclude,omitempty"`
 }
 
 type TargetAuth struct {
-	Token  Token
-	Probes Probes
+	Token  string `yaml:"token"`
+	Probes Probes `yaml:"probes"`
 }
 
 type LocalCert struct {
 	Path    string
 	Content []byte
+}
+
+// ExpandEnvVars replaces ${var} in the string with environment variable values
+func ExpandEnvVars(s string) string {
+	return os.Expand(s, func(key string) string {
+		if value := os.Getenv(key); value != "" {
+			return value
+		}
+		return ""
+	})
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler for TargetAuth
+func (t *TargetAuth) UnmarshalYAML(unmarshal func(interface{}) error) error {
+	type plain TargetAuth
+	var p plain
+	if err := unmarshal(&p); err != nil {
+		return err
+	}
+
+	// Expand environment variables in token
+	p.Token = ExpandEnvVars(p.Token)
+
+	*t = TargetAuth(p)
+	return nil
+}
+
+// UnmarshalYAML implements yaml.Unmarshaler for TargetConfig
+func (t *TargetConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
+	type plain TargetConfig
+	var p plain
+	if err := unmarshal(&p); err != nil {
+		return err
+	}
+
+	// Expand environment variables in host and token
+	p.Host = ExpandEnvVars(p.Host)
+	if p.Token != "" {
+		p.Token = ExpandEnvVars(p.Token)
+	}
+
+	*t = TargetConfig(p)
+	return nil
 }
 
 var (
@@ -93,6 +138,7 @@ func MustReInit() {
 		log.Fatalf("config.ReInit failed: %+v", err)
 	}
 }
+
 func ReInit() error {
 	flag.Parse()
 
@@ -105,19 +151,39 @@ func ReInit() error {
 		MaxVPNUsers:   *parameter.MaxVPNUsers,
 	}
 
-	// parse AuthKeys
+	// parse config file
 	af, err := os.ReadFile(*parameter.AuthFile)
 	if err != nil {
 		log.Fatalf("Failed to read API authentication map file: %v", err)
 		return err
 	}
 
-	if err := yaml.Unmarshal(af, &savedConfig.AuthKeys); err != nil {
+	if err := yaml.Unmarshal(af, savedConfig); err != nil {
 		log.Fatalf("Failed to parse API authentication map file: %v", err)
 		return err
 	}
 
-	log.Printf("Loaded %d API keys", len(savedConfig.AuthKeys))
+	// Process targets section
+	if len(savedConfig.Targets) > 0 {
+		if savedConfig.Config == nil {
+			savedConfig.Config = make(map[string]TargetAuth)
+		}
+
+		for _, target := range savedConfig.Targets {
+			// If target has a profile, copy the profile's configuration
+			if target.Profile != "" {
+				if profileAuth, exists := savedConfig.Config[target.Profile]; exists {
+					auth := profileAuth
+					if target.Token != "" {
+						auth.Token = target.Token
+					}
+					savedConfig.Config[target.Host] = auth
+				}
+			}
+		}
+	}
+
+	log.Printf("Loaded %d API configurations", len(savedConfig.Config))
 
 	// parse ExtraCAs
 	for _, eca := range strings.Split(*parameter.TlsExtraCAs, ",") {

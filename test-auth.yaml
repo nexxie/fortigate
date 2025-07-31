@@ -1,0 +1,20 @@
+"https://10.0.0.114:8443":
+  probes:
+    include:
+      - VPN
+      - Firewall/Policies
+  token: ${token}
+
+"https://10.0.0.115:8443":
+  probes:
+    include:
+      - System/Resources
+      - System/Status
+  token: ${token2}
+
+"https://10.0.0.116:8443":
+  probes:
+    include:
+      - VPN
+      - System/Status
+  token: ${token3} 
